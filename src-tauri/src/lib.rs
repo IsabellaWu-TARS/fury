@@ -3,13 +3,19 @@ mod protocol;
 use protocol::{encode, parse_line};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::window::Monitor;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct BridgeState {
     child: Mutex<Option<Child>>,
@@ -21,6 +27,16 @@ impl Default for BridgeState {
         Self {
             child: Mutex::new(None),
             stdin: Mutex::new(None),
+        }
+    }
+}
+
+impl Drop for BridgeState {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+            }
         }
     }
 }
@@ -170,6 +186,11 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = open_panel(app.clone(), "settings".into());
             }
             "quit" => {
+                if let Ok(mut guard) = app.state::<BridgeState>().child.lock() {
+                    if let Some(mut child) = guard.take() {
+                        let _ = child.kill();
+                    }
+                }
                 app.exit(0);
             }
             _ => {}
@@ -181,25 +202,38 @@ fn build_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 fn start_bridge(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let demo = std::env::var("FURY_DEMO").ok().as_deref() == Some("1")
         || std::env::args().any(|arg| arg == "--demo");
-    let python = find_python();
-    let bridge_dir = find_bridge_dir();
-    let mut cmd = Command::new(&python);
-    cmd.arg("-m")
-        .arg("fury_bridge")
-        .current_dir(&bridge_dir)
-        .env("PYTHONPATH", &bridge_dir)
-        .stdin(Stdio::piped())
+
+    let mut cmd = if let Some(bin) = find_bridge_binary(&app) {
+        Command::new(bin)
+    } else {
+        let python = find_python();
+        let bridge_dir = find_bridge_dir(&app);
+        let mut python_cmd = Command::new(&python);
+        python_cmd
+            .arg("-m")
+            .arg("fury_bridge")
+            .current_dir(&bridge_dir)
+            .env("PYTHONPATH", &bridge_dir);
+        python_cmd
+    };
+
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     if demo {
         cmd.arg("--demo").env("FURY_DEMO", "1");
     }
+
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
             let _ = app.emit(
                 "fury://event",
-                json!({"type":"failed","error": format!("Could not start Python bridge: {err}")}),
+                json!({"type":"failed","error": format!("Could not start Fury bridge: {err}")}),
             );
             return Ok(());
         }
@@ -232,6 +266,47 @@ fn start_bridge(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn bridge_binary_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "fury-bridge.exe"
+    } else {
+        "fury-bridge"
+    }
+}
+
+fn bridge_binary_candidates(exe_dir: Option<&Path>, resource_dir: Option<&Path>) -> Vec<PathBuf> {
+    let name = bridge_binary_name();
+    let mut candidates = Vec::new();
+    if let Some(dir) = resource_dir {
+        candidates.push(dir.join("binaries").join(name));
+        candidates.push(dir.join(name));
+    }
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("binaries").join(name));
+    }
+    candidates
+}
+
+fn find_bridge_binary(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("FURY_BRIDGE_BIN") {
+        let path = PathBuf::from(custom);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let resource_dir = app.path().resource_dir().ok();
+    for candidate in bridge_binary_candidates(exe_dir.as_deref(), resource_dir.as_deref()) {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn find_python() -> String {
     if let Ok(custom) = std::env::var("FURY_PYTHON") {
         return custom;
@@ -251,21 +326,32 @@ fn find_python() -> String {
     "python3".into()
 }
 
-fn find_bridge_dir() -> PathBuf {
+fn bridge_dir_candidates(exe_dir: Option<&Path>, resource_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = resource_dir {
+        candidates.push(dir.join("_up_").join("bridge"));
+        candidates.push(dir.join("bridge"));
+    }
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join("_up_").join("bridge"));
+        candidates.push(dir.join("bridge"));
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    candidates.push(manifest.join("../bridge"));
+    candidates
+}
+
+fn find_bridge_dir(app: &AppHandle) -> PathBuf {
     if let Ok(custom) = std::env::var("FURY_BRIDGE_DIR") {
         return PathBuf::from(custom);
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dev = manifest.join("../bridge");
-    if dev.exists() {
-        return dev;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let bundled = dir.join("bridge");
-            if bundled.exists() {
-                return bundled;
-            }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let resource_dir = app.path().resource_dir().ok();
+    for candidate in bridge_dir_candidates(exe_dir.as_deref(), resource_dir.as_deref()) {
+        if candidate.is_dir() {
+            return candidate;
         }
     }
     PathBuf::from("bridge")
@@ -282,16 +368,42 @@ fn speak_os(text: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        let escaped = text.replace('\'', "''");
+        let escaped = text.replace(''', "''");
         let script = format!(
             "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{escaped}')"
         );
         let _ = Command::new("powershell")
             .args(["-NoProfile", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let _ = Command::new("espeak").arg(text).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_candidates_prefer_resource_binaries_dir() {
+        let exe = PathBuf::from("/Applications/Fury.app/Contents/MacOS");
+        let res = PathBuf::from("/Applications/Fury.app/Contents/Resources");
+        let candidates = bridge_binary_candidates(Some(&exe), Some(&res));
+        assert_eq!(candidates[0], res.join("binaries").join(bridge_binary_name()));
+        assert_eq!(candidates[1], res.join(bridge_binary_name()));
+        assert_eq!(candidates[2], exe.join(bridge_binary_name()));
+    }
+
+    #[test]
+    fn bridge_dir_candidates_include_tauri_up_bridge() {
+        let exe = PathBuf::from("/Applications/Fury.app/Contents/MacOS");
+        let res = PathBuf::from("/Applications/Fury.app/Contents/Resources");
+        let candidates = bridge_dir_candidates(Some(&exe), Some(&res));
+        assert_eq!(candidates[0], res.join("_up_").join("bridge"));
+        assert_eq!(candidates[1], res.join("bridge"));
+        assert_eq!(candidates[2], exe.join("_up_").join("bridge"));
     }
 }

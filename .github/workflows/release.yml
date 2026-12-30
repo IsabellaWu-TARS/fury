@@ -42,9 +42,11 @@ jobs:
           - os: macos-26
             target: aarch64-apple-darwin
             arch: arm64
+            dmg_arch: aarch64
           - os: macos-26-intel
             target: x86_64-apple-darwin
             arch: x64
+            dmg_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -58,14 +60,66 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build standalone fury-bridge binary
+        run: |
+          set -euo pipefail
+          python -m pip install -U pip pyinstaller pillow mss pyautogui
+          pyinstaller --onefile --clean --noconfirm \
+            --name fury-bridge \
+            --paths bridge \
+            --distpath /tmp/fury-bridge-dist \
+            --workpath /tmp/fury-bridge-build \
+            --specpath /tmp/fury-bridge-spec \
+            --collect-submodules fury_bridge \
+            --hidden-import PIL.Image \
+            --hidden-import PIL.ImageGrab \
+            --hidden-import mss \
+            --hidden-import pyautogui \
+            --exclude-module faster_whisper \
+            --exclude-module torch \
+            bridge/pyinstaller_entry.py
+      - name: Smoke-test standalone fury-bridge binary
+        run: |
+          set -euo pipefail
+          BIN="/tmp/fury-bridge-dist/fury-bridge"
+          chmod +x "$BIN"
+          "$BIN" --health | grep -q "fury-bridge ok"
+          STATUS_LINE=$(FURY_DEMO=1 "$BIN" --demo < /dev/null | head -n 1)
+          echo "Smoke-test output: $STATUS_LINE"
+          python -c '
+          import json, sys
+          data = json.loads(sys.argv[1])
+          assert data.get("type") == "status", data
+          assert data.get("state") == "idle", data
+          print("macOS fury-bridge smoke test passed")
+          ' "$STATUS_LINE"
+      - name: Stage and sign fury-bridge sidecar
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/binaries
+          cp /tmp/fury-bridge-dist/fury-bridge src-tauri/binaries/fury-bridge
+          chmod +x src-tauri/binaries/fury-bridge
+          codesign --force --sign - src-tauri/binaries/fury-bridge
       - run: npm ci
       - run: npm run build
-      - run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg,app
-      - name: Prepare macOS release assets
+      - run: npm run tauri build -- --target ${{ matrix.target }} --bundles app
+      - name: Ad-hoc sign Fury.app and package DMG
         run: |
-          mkdir -p release-assets
-          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg release-assets/
-          ditto -c -k --sequesterRsrc --keepParent src-tauri/target/${{ matrix.target }}/release/bundle/macos/Fury.app /tmp/Fury.app.zip
+          set -euo pipefail
+          APP="src-tauri/target/${{ matrix.target }}/release/bundle/macos/Fury.app"
+          test -f "$APP/Contents/Resources/binaries/fury-bridge"
+          chmod +x "$APP/Contents/Resources/binaries/fury-bridge"
+          codesign --force --sign - "$APP/Contents/Resources/binaries/fury-bridge"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          file "$APP/Contents/MacOS/"*
+          file "$APP/Contents/Resources/binaries/fury-bridge"
+          mkdir -p release-assets dmg-staging
+          cp -R "$APP" dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          VERSION=$(node -p "require('./package.json').version")
+          hdiutil create -volname "Fury" -srcfolder dmg-staging -ov -format UDZO "release-assets/Fury_${VERSION}_${{ matrix.dmg_arch }}.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" /tmp/Fury.app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: fury-macos-${{ matrix.arch }}
@@ -90,6 +144,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build standalone fury-bridge.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install -U pip pyinstaller pillow mss pyautogui
+          pyinstaller --onefile --clean --noconfirm `
+            --name fury-bridge `
+            --paths bridge `
+            --distpath "$env:TEMP\fury-bridge-dist" `
+            --workpath "$env:TEMP\fury-bridge-build" `
+            --specpath "$env:TEMP\fury-bridge-spec" `
+            --collect-submodules fury_bridge `
+            --hidden-import PIL.Image `
+            --hidden-import PIL.ImageGrab `
+            --hidden-import mss `
+            --hidden-import pyautogui `
+            --exclude-module faster_whisper `
+            --exclude-module torch `
+            bridge/pyinstaller_entry.py
+      - name: Smoke-test standalone fury-bridge.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = "$env:TEMP\fury-bridge-dist\fury-bridge.exe"
+          $health = & $bin --health
+          Write-Host "Health output: $health"
+          if ($health -notmatch "fury-bridge ok") { throw "Unexpected health output: $health" }
+          $env:FURY_DEMO = "1"
+          $statusLine = "" | & $bin --demo | Select-Object -First 1
+          Write-Host "Smoke-test output: $statusLine"
+          $parsed = $statusLine | ConvertFrom-Json
+          if ($parsed.type -ne "status" -or $parsed.state -ne "idle") {
+            throw "Unexpected status JSON: $statusLine"
+          }
+          Write-Host "Windows fury-bridge.exe smoke test passed"
+      - name: Stage fury-bridge.exe sidecar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
+          Copy-Item "$env:TEMP\fury-bridge-dist\fury-bridge.exe" src-tauri/binaries/fury-bridge.exe -Force
       - run: npm ci
       - run: npm run build
       - run: npm run tauri build -- --bundles nsis,msi

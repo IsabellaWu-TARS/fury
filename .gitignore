@@ -32,3 +32,6 @@ Thumbs.db
 models/
 *.bin
 *.gguf
+
+# Built standalone bridge binaries
+src-tauri/binaries/fury-bridge*
