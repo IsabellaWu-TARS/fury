@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { initialState, mascotMood, reduceEvent } from "./state";
+import {
+  applyConfig,
+  initialState,
+  mascotMood,
+  reduceEvent,
+  shouldBarSpeakEvent,
+} from "./state";
 
 describe("state", () => {
   it("tracks listen, act, speak, and grid events", () => {
@@ -13,14 +19,24 @@ describe("state", () => {
       action: "drag",
       detail: "Drag from C4 to E6",
     });
-    expect(state.step).toContain("C4");
-    state = reduceEvent(state, { type: "speak", text: "I opened Blender and added a cube. What next?" });
-    expect(state.agent).toBe("speaking");
+    expect(state.agent).toBe("acting");
     state = reduceEvent(state, { type: "grid", visible: true });
     expect(state.gridVisible).toBe(true);
-    state = reduceEvent(state, { type: "done", summary: "Opened Blender and added a cube" });
+    state = reduceEvent(state, { type: "speak", text: "Done." });
+    expect(state.agent).toBe("speaking");
+    state = reduceEvent(state, { type: "done", summary: "Finished" });
     expect(state.agent).toBe("idle");
-    state = reduceEvent(state, { type: "status", state: "idle", message: "Say “Hey Fury”" });
-    expect(state.caption).toBe("Opened Blender and added a cube");
+    expect(state.caption).toBe("Finished");
+  });
+
+  it("syncs custom wake word into state and idle caption", () => {
+    const updated = applyConfig(initialState, { wake_word: "Hey Nova" });
+    expect(updated.wakeWord).toBe("Hey Nova");
+    expect(updated.caption).toBe("Say “Hey Nova”");
+  });
+
+  it("does not double-speak bridge speak events in the bar", () => {
+    expect(shouldBarSpeakEvent({ type: "speak", text: "Hello" }, true)).toBe(false);
+    expect(shouldBarSpeakEvent({ type: "speak", text: "Hello" }, false)).toBe(false);
   });
 });

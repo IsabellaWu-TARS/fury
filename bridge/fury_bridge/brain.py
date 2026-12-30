@@ -1,4 +1,4 @@
-"""Bring-your-own-model client for OpenAI-compatible and local servers."""
+"""Bring-your-own-model client for OpenAI-compatible, Anthropic, and local servers."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import urllib.request
 from typing import Any
 
 from .config import BrainConfig
+from .observe import _placeholder_png
 
 
 SYSTEM_PROMPT = """You are Fury, a hands-free desktop assistant for people who cannot use a mouse or keyboard.
@@ -31,12 +32,66 @@ Speak briefly after meaningful progress. Prefer accessibility names when present
 Ask Yes/Cancel before starting a physical 3D print.
 """
 
+_PLACEHOLDER_B64 = _placeholder_png(1, 1)
+
+
+def is_real_screenshot(screenshot_png_b64: str | None) -> bool:
+    if not screenshot_png_b64 or not isinstance(screenshot_png_b64, str):
+        return False
+    stripped = screenshot_png_b64.strip()
+    if not stripped or stripped == _PLACEHOLDER_B64:
+        return False
+    return len(stripped) > 120
+
+
+def build_openai_messages(
+    user_prompt: str, screenshot_png_b64: str | None = None
+) -> list[dict[str, Any]]:
+    if is_real_screenshot(screenshot_png_b64):
+        user_content: Any = [
+            {"type": "text", "text": user_prompt},
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{screenshot_png_b64}"},
+            },
+        ]
+    else:
+        user_content = user_prompt
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_content},
+    ]
+
+
+def build_anthropic_messages(
+    user_prompt: str, screenshot_png_b64: str | None = None
+) -> list[dict[str, Any]]:
+    if is_real_screenshot(screenshot_png_b64):
+        user_content: Any = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": screenshot_png_b64,
+                },
+            },
+            {"type": "text", "text": user_prompt},
+        ]
+    else:
+        user_content = user_prompt
+    return [{"role": "user", "content": user_content}]
+
 
 def health_check(brain: BrainConfig, timeout: float = 3.0) -> dict[str, Any]:
     url = _health_url(brain)
     try:
         req = urllib.request.Request(url, method="GET")
-        if brain.api_key:
+        if brain.provider == "anthropic":
+            req.add_header("anthropic-version", "2023-06-01")
+            if brain.api_key:
+                req.add_header("x-api-key", brain.api_key)
+        elif brain.api_key:
             req.add_header("Authorization", f"Bearer {brain.api_key}")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return {"ok": 200 <= resp.status < 300, "status": resp.status, "url": url}
@@ -44,10 +99,15 @@ def health_check(brain: BrainConfig, timeout: float = 3.0) -> dict[str, Any]:
         return {"ok": False, "url": url, "error": str(exc)}
 
 
-def complete(brain: BrainConfig, user_prompt: str, timeout: float = 60.0) -> str:
+def complete(
+    brain: BrainConfig,
+    user_prompt: str,
+    timeout: float = 60.0,
+    screenshot_png_b64: str | None = None,
+) -> str:
     if brain.provider == "anthropic":
-        return _anthropic(brain, user_prompt, timeout)
-    return _openai_compatible(brain, user_prompt, timeout)
+        return _anthropic(brain, user_prompt, timeout, screenshot_png_b64)
+    return _openai_compatible(brain, user_prompt, timeout, screenshot_png_b64)
 
 
 def parse_action_json(text: str) -> dict[str, Any]:
@@ -81,7 +141,12 @@ def _health_url(brain: BrainConfig) -> str:
     return base + "/models"
 
 
-def _openai_compatible(brain: BrainConfig, user_prompt: str, timeout: float) -> str:
+def _openai_compatible(
+    brain: BrainConfig,
+    user_prompt: str,
+    timeout: float,
+    screenshot_png_b64: str | None = None,
+) -> str:
     base = brain.base_url.rstrip("/")
     if brain.provider == "ollama" and not base.endswith("/v1"):
         base = base + "/v1"
@@ -89,10 +154,7 @@ def _openai_compatible(brain: BrainConfig, user_prompt: str, timeout: float) -> 
     body = {
         "model": brain.model,
         "temperature": 0.1,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
+        "messages": build_openai_messages(user_prompt, screenshot_png_b64),
     }
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
@@ -107,13 +169,18 @@ def _openai_compatible(brain: BrainConfig, user_prompt: str, timeout: float) -> 
     return payload["choices"][0]["message"]["content"]
 
 
-def _anthropic(brain: BrainConfig, user_prompt: str, timeout: float) -> str:
+def _anthropic(
+    brain: BrainConfig,
+    user_prompt: str,
+    timeout: float,
+    screenshot_png_b64: str | None = None,
+) -> str:
     url = "https://api.anthropic.com/v1/messages"
     body = {
         "model": brain.model,
         "max_tokens": 400,
         "system": SYSTEM_PROMPT,
-        "messages": [{"role": "user", "content": user_prompt}],
+        "messages": build_anthropic_messages(user_prompt, screenshot_png_b64),
     }
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST")
     req.add_header("Content-Type", "application/json")

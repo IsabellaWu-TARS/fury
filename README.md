@@ -24,7 +24,12 @@ Fury speaks back: “I opened Blender and added a cube. What next?”
 3. Grant the one-time OS permissions below. These system switches are the only steps that may need a helper if you cannot click.
 4. After that, Fury is hands-free. Optional: turn on “Ask Yes or Cancel before destructive actions” in Settings.
 
-Installers are built by GitHub Actions (see **Build installers**). Python 3.11+ must be available on the machine so the computer-use bridge can run (`python3` / `python` on PATH).
+Installers are built by GitHub Actions (see **Build installers**) and bundle the standalone `fury-bridge` engine — no separate Python install is required.
+
+**macOS note (`v0.1.3`):**
+- Because the macOS build is ad-hoc signed (not yet Apple-notarized), clear the download quarantine once after dragging `Fury.app` to Applications:
+  `xattr -dr com.apple.quarantine /Applications/Fury.app && open /Applications/Fury.app`
+- macOS `WKWebView` does not provide the Web Speech API, so the floating bar provides a **Mic** push-to-talk button (transcribed via OpenAI Whisper API or optional local `faster-whisper`) and an **Ask** quick-command input.
 
 ### One-time permissions
 
@@ -52,8 +57,8 @@ Use **Test connection** in Settings.
 
 **Voice**
 
-- Speech-to-text: downloadable on-device Whisper (`tiny` / `base` / `small` / `medium`) via faster-whisper.
-- Spoken replies: macOS `say`, Windows SAPI, or local Piper/Kokoro.
+- Speech-to-text: built-in Web Speech on Windows, or click **Mic** push-to-talk (OpenAI Whisper API if an OpenAI key is saved, or optional local `faster-whisper`).
+- Spoken replies: macOS `say` and Windows SAPI (system voices).
 
 **Online APIs** (optional): OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, or any OpenAI-compatible endpoint. Voice: OpenAI Whisper/Realtime/TTS, Gemini Live, ElevenLabs.
 
@@ -114,7 +119,7 @@ GitHub Actions:
 
 - **CI** (`.github/workflows/ci.yml`) runs TypeScript, Rust, and Python tests on push/PR.
 - **Release** (`.github/workflows/release.yml`) runs those tests, then builds:
-  - macOS `.dmg` for Apple Silicon (`macos-14`) and Intel (`macos-13`)
+  - macOS `.dmg` for Apple Silicon (`macos-15`) and Intel (`macos-15-intel`)
   - Windows `.exe` and `.msi` for x64
 
 Trigger a build:

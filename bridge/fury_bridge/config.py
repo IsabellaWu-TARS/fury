@@ -19,6 +19,7 @@ class VoiceConfig:
     stt: str = "local-whisper"
     tts: str = "os"
     whisper_model: str = "base"
+    api_key: str | None = None
 
 
 @dataclass
@@ -35,6 +36,8 @@ class FuryConfig:
         payload = asdict(self)
         if payload["brain"].get("api_key"):
             payload["brain"]["api_key"] = "***"
+        if payload["voice"].get("api_key"):
+            payload["voice"]["api_key"] = "***"
         return payload
 
     def apply(self, patch: dict[str, Any]) -> None:
@@ -53,10 +56,16 @@ class FuryConfig:
         brain = patch.get("brain")
         if isinstance(brain, dict):
             for key in ("provider", "model", "base_url", "api_key"):
-                if key in brain and brain[key] is not None:
-                    setattr(self.brain, key, brain[key])
+                if key in brain:
+                    if key == "api_key":
+                        self.brain.api_key = brain[key] or None
+                    elif brain[key] is not None:
+                        setattr(self.brain, key, brain[key])
         voice = patch.get("voice")
         if isinstance(voice, dict):
-            for key in ("stt", "tts", "whisper_model"):
-                if key in voice and voice[key] is not None:
-                    setattr(self.voice, key, voice[key])
+            for key in ("stt", "tts", "whisper_model", "api_key"):
+                if key in voice:
+                    if key == "api_key":
+                        self.voice.api_key = voice[key] or None
+                    elif voice[key] is not None:
+                        setattr(self.voice, key, voice[key])

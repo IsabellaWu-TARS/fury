@@ -14,6 +14,8 @@ COMMAND_TYPES = {
     "toggle_grid",
     "set_config",
     "undo",
+    "transcribe_audio",
+    "check_whisper",
 }
 
 EVENT_TYPES = {
@@ -77,6 +79,12 @@ def validate_command(msg: dict[str, Any]) -> None:
     elif kind == "set_config":
         if not isinstance(msg.get("config"), dict):
             raise ProtocolError("set_config requires a config object")
+    elif kind == "transcribe_audio":
+        audio = msg.get("audio_b64")
+        if not isinstance(audio, str) or not audio.strip():
+            raise ProtocolError("transcribe_audio requires audio_b64")
+    elif kind == "check_whisper":
+        pass
     elif kind not in COMMAND_TYPES:
         raise ProtocolError(f"unknown command: {kind}")
 

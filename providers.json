@@ -22,8 +22,8 @@
       "id": "gemini",
       "name": "Google Gemini",
       "kind": "online",
-      "base_url": "https://generativelanguage.googleapis.com/v1beta",
-      "default_model": "gemini-2.0-flash",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "default_model": "gemini-2.5-flash",
       "needs_key": true,
       "keychain_account": "fury.brain.gemini"
     },
@@ -79,7 +79,12 @@
         "id": "local-whisper",
         "name": "On-device Whisper",
         "kind": "local",
-        "models": ["tiny", "base", "small", "medium"],
+        "models": [
+          "tiny",
+          "base",
+          "small",
+          "medium"
+        ],
         "default_model": "base"
       },
       {

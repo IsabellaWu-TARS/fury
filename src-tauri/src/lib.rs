@@ -41,11 +41,136 @@ impl Drop for BridgeState {
     }
 }
 
-#[tauri::command]
-fn bridge_send(state: tauri::State<BridgeState>, command: Value) -> Result<(), String> {
+fn default_config() -> Value {
+    json!({
+        "wake_word": "Hey Fury",
+        "confirm_destructive": false,
+        "brain": {
+            "provider": "ollama",
+            "model": "llava",
+            "base_url": "http://localhost:11434"
+        },
+        "voice": {
+            "stt": "local-whisper",
+            "tts": "os",
+            "whisper_model": "base"
+        }
+    })
+}
+
+fn keychain_account_for_provider(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("fury.brain.openai"),
+        "anthropic" => Some("fury.brain.anthropic"),
+        "gemini" => Some("fury.brain.gemini"),
+        "deepseek" => Some("fury.brain.deepseek"),
+        "openrouter" => Some("fury.brain.openrouter"),
+        "openai-compatible" => Some("fury.brain.custom"),
+        _ => None,
+    }
+}
+
+fn sanitize_config_for_disk(config: &Value) -> Value {
+    let mut clean = config.clone();
+    if let Some(brain) = clean.get_mut("brain").and_then(Value::as_object_mut) {
+        brain.remove("api_key");
+    }
+    if let Some(voice) = clean.get_mut("voice").and_then(Value::as_object_mut) {
+        voice.remove("api_key");
+    }
+    clean
+}
+
+fn config_path_in_dir(dir: &Path) -> PathBuf {
+    dir.join("config.json")
+}
+
+fn load_config_from_path(path: &Path) -> Value {
+    let mut base = default_config();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return base;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+        return base;
+    };
+    if let (Some(base_obj), Some(parsed_obj)) = (base.as_object_mut(), parsed.as_object()) {
+        for (k, v) in parsed_obj {
+            if matches!(k.as_str(), "brain" | "voice") {
+                if let (Some(b_sub), Some(p_sub)) =
+                    (base_obj.get_mut(k).and_then(Value::as_object_mut), v.as_object())
+                {
+                    for (sk, sv) in p_sub {
+                        if sk != "api_key" {
+                            b_sub.insert(sk.clone(), sv.clone());
+                        }
+                    }
+                    continue;
+                }
+            }
+            base_obj.insert(k.clone(), v.clone());
+        }
+    }
+    sanitize_config_for_disk(&base)
+}
+
+fn save_config_to_path(path: &Path, config: &Value) -> Result<Value, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let clean = sanitize_config_for_disk(config);
+    let body = serde_json::to_string_pretty(&clean).map_err(|err| err.to_string())?;
+    std::fs::write(path, body).map_err(|err| err.to_string())?;
+    Ok(clean)
+}
+
+fn app_config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
+    Ok(config_path_in_dir(&dir))
+}
+
+fn read_secret_optional(account: &str) -> Option<String> {
+    let entry = keyring::Entry::new("fury", account).ok()?;
+    let secret = entry.get_password().ok()?;
+    if secret.trim().is_empty() {
+        None
+    } else {
+        Some(secret)
+    }
+}
+
+fn attach_keychain_secrets(config: &Value) -> Value {
+    let mut enriched = config.clone();
+    let provider = enriched
+        .get("brain")
+        .and_then(|b| b.get("provider"))
+        .and_then(Value::as_str)
+        .unwrap_or("ollama")
+        .to_string();
+
+    if let Some(account) = keychain_account_for_provider(&provider) {
+        if let Some(secret) = read_secret_optional(account) {
+            if let Some(brain) = enriched.get_mut("brain").and_then(Value::as_object_mut) {
+                brain.insert("api_key".into(), Value::String(secret));
+            }
+        }
+    }
+
+    // Also provide OpenAI key to voice STT when available (dedicated voice key or OpenAI brain key)
+    let voice_key = read_secret_optional("fury.voice.openai")
+        .or_else(|| read_secret_optional("fury.brain.openai"));
+    if let Some(secret) = voice_key {
+        if let Some(voice) = enriched.get_mut("voice").and_then(Value::as_object_mut) {
+            voice.insert("api_key".into(), Value::String(secret));
+        }
+    }
+
+    enriched
+}
+
+fn send_to_bridge_stdin(stdin_mutex: &Mutex<Option<ChildStdin>>, command: &Value) -> Result<(), String> {
     parse_line(&command.to_string()).map_err(|err| err.to_string())?;
-    let line = encode(&command).map_err(|err| err.to_string())?;
-    let mut stdin = state.stdin.lock().map_err(|err| err.to_string())?;
+    let line = encode(command).map_err(|err| err.to_string())?;
+    let mut stdin = stdin_mutex.lock().map_err(|err| err.to_string())?;
     if let Some(stream) = stdin.as_mut() {
         writeln!(stream, "{line}").map_err(|err| err.to_string())?;
         stream.flush().map_err(|err| err.to_string())?;
@@ -53,6 +178,31 @@ fn bridge_send(state: tauri::State<BridgeState>, command: Value) -> Result<(), S
     } else {
         Err("Fury bridge is not running".into())
     }
+}
+
+#[tauri::command]
+fn bridge_send(state: tauri::State<BridgeState>, command: Value) -> Result<(), String> {
+    send_to_bridge_stdin(&state.stdin, &command)
+}
+
+#[tauri::command]
+fn load_config(app: AppHandle) -> Result<Value, String> {
+    let path = app_config_path(&app)?;
+    Ok(load_config_from_path(&path))
+}
+
+#[tauri::command]
+fn save_config(
+    app: AppHandle,
+    state: tauri::State<BridgeState>,
+    config: Value,
+) -> Result<Value, String> {
+    let path = app_config_path(&app)?;
+    let clean = save_config_to_path(&path, &config)?;
+    let enriched = attach_keychain_secrets(&clean);
+    let _ = send_to_bridge_stdin(&state.stdin, &json!({ "type": "set_config", "config": enriched }));
+    let _ = app.emit("fury://config", clean.clone());
+    Ok(clean)
 }
 
 #[tauri::command]
@@ -66,6 +216,14 @@ fn open_panel(app: AppHandle, panel: String) -> Result<(), String> {
         .map_err(|err| err.to_string())?;
     window.show().map_err(|err| err.to_string())?;
     window.set_focus().map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn close_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("panel") {
+        let _ = window.hide();
+    }
     Ok(())
 }
 
@@ -97,9 +255,34 @@ fn read_secret(account: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn test_provider(url: String) -> Result<Value, String> {
-    match ureq::get(&url).timeout(std::time::Duration::from_secs(3)).call() {
+fn has_secret(account: String) -> Result<bool, String> {
+    Ok(read_secret_optional(&account).is_some())
+}
+
+#[tauri::command]
+fn test_provider(
+    url: String,
+    provider: Option<String>,
+    api_key: Option<String>,
+    account: Option<String>,
+) -> Result<Value, String> {
+    let key = api_key
+        .filter(|k| !k.trim().is_empty())
+        .or_else(|| account.as_deref().and_then(read_secret_optional));
+    let mut req = ureq::get(&url).timeout(std::time::Duration::from_secs(5));
+    if provider.as_deref() == Some("anthropic") {
+        req = req.set("anthropic-version", "2023-06-01");
+        if let Some(k) = key {
+            req = req.set("x-api-key", &k);
+        }
+    } else if let Some(k) = key {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+    }
+    match req.call() {
         Ok(resp) => Ok(json!({ "ok": resp.status() < 400, "status": resp.status() })),
+        Err(ureq::Error::Status(code, _)) => {
+            Ok(json!({ "ok": false, "status": code, "error": format!("HTTP {code}") }))
+        }
         Err(err) => Ok(json!({ "ok": false, "error": err.to_string() })),
     }
 }
@@ -116,10 +299,14 @@ pub fn run() {
         .manage(BridgeState::default())
         .invoke_handler(tauri::generate_handler![
             bridge_send,
+            load_config,
+            save_config,
             open_panel,
+            close_panel,
             set_grid_visible,
             store_secret,
             read_secret,
+            has_secret,
             test_provider,
             speak_text
         ])
@@ -248,6 +435,18 @@ fn start_bridge(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         *state.stdin.lock().unwrap() = Some(stdin);
         *state.child.lock().unwrap() = Some(child);
     }
+
+    // Hydrate bridge immediately with persisted config + OS keychain secrets.
+    if let Ok(cfg_path) = app_config_path(&app) {
+        let saved = load_config_from_path(&cfg_path);
+        let enriched = attach_keychain_secrets(&saved);
+        let state = app.state::<BridgeState>();
+        let _ = send_to_bridge_stdin(
+            &state.stdin,
+            &json!({ "type": "set_config", "config": enriched }),
+        );
+    }
+
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines().flatten() {
@@ -422,5 +621,45 @@ mod tests {
         assert_eq!(candidates[0], res.join("_up_").join("bridge"));
         assert_eq!(candidates[1], res.join("bridge"));
         assert_eq!(candidates[2], exe.join("_up_").join("bridge"));
+    }
+
+    #[test]
+    fn config_persistence_roundtrips_and_strips_api_keys() {
+        let dir = std::env::temp_dir().join(format!("fury-cfg-test-{}", std::process::id()));
+        let path = config_path_in_dir(&dir);
+        let cfg = json!({
+            "wake_word": "Hey Nova",
+            "confirm_destructive": true,
+            "brain": {
+                "provider": "gemini",
+                "model": "gemini-2.5-flash",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                "api_key": "should-never-be-written"
+            },
+            "voice": {
+                "stt": "openai-whisper",
+                "tts": "os",
+                "whisper_model": "small",
+                "api_key": "voice-secret"
+            }
+        });
+        let saved = save_config_to_path(&path, &cfg).expect("save config");
+        assert!(saved["brain"].get("api_key").is_none());
+        assert!(saved["voice"].get("api_key").is_none());
+
+        let loaded = load_config_from_path(&path);
+        assert_eq!(loaded["wake_word"], "Hey Nova");
+        assert_eq!(loaded["confirm_destructive"], true);
+        assert_eq!(loaded["brain"]["provider"], "gemini");
+        assert!(loaded["brain"].get("api_key").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keychain_account_maps_all_cloud_providers() {
+        assert_eq!(keychain_account_for_provider("openai"), Some("fury.brain.openai"));
+        assert_eq!(keychain_account_for_provider("anthropic"), Some("fury.brain.anthropic"));
+        assert_eq!(keychain_account_for_provider("gemini"), Some("fury.brain.gemini"));
+        assert_eq!(keychain_account_for_provider("ollama"), None);
     }
 }

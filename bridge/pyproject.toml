@@ -1,6 +1,6 @@
 [project]
 name = "fury-bridge"
-version = "0.1.2"
+version = "0.1.3"
 description = "Fury computer-use bridge: observation, actions, voice, and demo agent"
 readme = "README.md"
 requires-python = ">=3.11"

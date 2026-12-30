@@ -60,7 +60,9 @@ export type Command =
   | { type: "answer"; text: string }
   | { type: "toggle_grid"; visible?: boolean }
   | { type: "set_config"; config: FuryConfig }
-  | { type: "undo" };
+  | { type: "undo" }
+  | { type: "transcribe_audio"; audio_b64: string; mime?: string }
+  | { type: "check_whisper"; model?: string };
 
 export type FuryEvent =
   | { type: "status"; state: AgentState; message?: string }

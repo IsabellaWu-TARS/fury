@@ -10,6 +10,7 @@ from .actions import ActionRuntime
 from .config import FuryConfig
 from .grid import GridSpec, extract_cells
 from .observe import observe
+from .stt import transcribe_audio_b64, whisper_status
 from .voice import is_affirmative, is_cancel, match_control
 from .workflow import handle_print_answer, is_engineering_task, run_workflow
 
@@ -87,6 +88,28 @@ class FakeAgent:
             ]
         if kind == "answer":
             return list(self.run_task(command["text"]))
+        if kind == "check_whisper":
+            model = str(command.get("model") or self.config.voice.whisper_model or "base")
+            info = whisper_status(model)
+            return [{"type": "status", "state": "idle", "message": info["message"]}]
+        if kind == "transcribe_audio":
+            audio_b64 = str(command.get("audio_b64") or "")
+            mime = str(command.get("mime") or "audio/wav")
+            openai_key = self.config.voice.api_key or (
+                self.config.brain.api_key if self.config.brain.provider == "openai" else None
+            )
+            try:
+                text = transcribe_audio_b64(
+                    audio_b64,
+                    mime_type=mime,
+                    openai_api_key=openai_key,
+                    whisper_model=self.config.voice.whisper_model,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return [{"type": "failed", "error": str(exc)}]
+            if not text:
+                return [{"type": "status", "state": "idle", "message": "Didn't catch that. Try again."}]
+            return [{"type": "transcript", "text": text, "final": True, "role": "user"}]
         if kind == "start":
             return list(self.run_task(command["task"]))
         return [{"type": "failed", "error": f"unsupported command {kind}"}]

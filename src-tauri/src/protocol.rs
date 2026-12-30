@@ -9,6 +9,8 @@ pub const COMMAND_TYPES: &[&str] = &[
     "toggle_grid",
     "set_config",
     "undo",
+    "transcribe_audio",
+    "check_whisper",
 ];
 
 pub const EVENT_TYPES: &[&str] = &[
@@ -100,6 +102,15 @@ fn validate_command(kind: &str, obj: &serde_json::Map<String, Value>) -> Result<
                 ));
             }
         }
+        "transcribe_audio" => {
+            let audio = obj.get("audio_b64").and_then(Value::as_str).unwrap_or("");
+            if audio.trim().is_empty() {
+                return Err(ProtocolError::Message(
+                    "transcribe_audio requires audio_b64".into(),
+                ));
+            }
+        }
+        "check_whisper" => {}
         _ => {}
     }
     Ok(())

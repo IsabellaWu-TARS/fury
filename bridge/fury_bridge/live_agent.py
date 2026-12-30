@@ -77,7 +77,7 @@ class LiveAgent(FakeAgent):
             }
             prompt = self._prompt(task, observation.to_dict(), history)
             try:
-                raw = complete(self.config.brain, prompt)
+                raw = complete(self.config.brain, prompt, screenshot_png_b64=observation.screenshot_png_b64)
                 spec = parse_action_json(raw)
             except Exception:
                 # No reachable model: finish with the deterministic planner so the

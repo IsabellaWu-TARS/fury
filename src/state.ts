@@ -2,25 +2,46 @@ import type { AgentState, FuryEvent } from "./protocol";
 
 export type FuryUiState = {
   agent: AgentState;
+  wakeWord: string;
   caption: string;
   step: string;
-  transcript: string;
   gridVisible: boolean;
-  wakeWord: string;
-  panel: "none" | "settings" | "onboarding";
+  transcript: string;
   lastError: string | null;
 };
 
 export const initialState: FuryUiState = {
   agent: "idle",
+  wakeWord: "Hey Fury",
   caption: "Say “Hey Fury”",
   step: "Always listening",
-  transcript: "",
   gridVisible: false,
-  wakeWord: "Hey Fury",
-  panel: "none",
+  transcript: "",
   lastError: null,
 };
+
+export function applyConfig(
+  state: FuryUiState,
+  config: { wake_word?: string },
+): FuryUiState {
+  const nextWake = config.wake_word?.trim();
+  if (!nextWake) return state;
+  const captionWasWake =
+    state.caption.startsWith("Say ") || state.caption === initialState.caption;
+  return {
+    ...state,
+    wakeWord: nextWake,
+    caption: state.agent === "idle" && captionWasWake ? `Say “${nextWake}”` : state.caption,
+  };
+}
+
+/**
+ * Both the Tauri Rust bridge reader (speak_os) and the browser DemoAgent IPC
+ * already speak `speak` events once. The bar UI must not re-speak them.
+ */
+export function shouldBarSpeakEvent(_event: FuryEvent, _inTauri: boolean): boolean {
+  return false;
+}
 
 export function reduceEvent(state: FuryUiState, event: FuryEvent): FuryUiState {
   switch (event.type) {
