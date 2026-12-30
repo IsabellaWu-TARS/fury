@@ -238,13 +238,29 @@ jobs:
             if ($parsed.type -ne "status" -or $parsed.state -ne "idle") { throw "Bad status JSON: $statusLine" }
 
             Write-Host "4. Launching installed fury.exe on real Windows and checking bridge child process"
-            $app = Start-Process -FilePath $furyExe -WorkingDirectory $installDir -PassThru
-            Start-Sleep -Seconds 6
+            $stdoutLog = "$env:TEMP\fury-stdout.log"
+            $stderrLog = "$env:TEMP\fury-stderr.log"
+            Remove-Item -Force $stdoutLog, $stderrLog -ErrorAction SilentlyContinue
+            $app = Start-Process -FilePath $furyExe -WorkingDirectory $installDir -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+            $bridgeProcs = @()
+            for ($i = 0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 1
+              $bridgeProcs = @(Get-Process -Name "fury-bridge" -ErrorAction SilentlyContinue)
+              if ($bridgeProcs.Count -ge 1) { break }
+              if ($app.HasExited) { break }
+            }
             $appAlive = -not $app.HasExited
-            $bridgeProcs = Get-Process -Name "fury-bridge" -ErrorAction SilentlyContinue
             Write-Host "fury.exe PID=$($app.Id) alive=$appAlive; fury-bridge count=$($bridgeProcs.Count)"
+            if (Test-Path $stderrLog) {
+              Write-Host "=== fury.exe stderr ==="
+              Get-Content $stderrLog
+            }
+            if (Test-Path $stdoutLog) {
+              Write-Host "=== fury.exe stdout ==="
+              Get-Content $stdoutLog
+            }
             if (-not $appAlive) { throw "fury.exe exited prematurely with code $($app.ExitCode)" }
-            if ($bridgeProcs.Count -lt 1) { throw "fury.exe did not spawn fury-bridge.exe" }
+            if ($bridgeProcs.Count -lt 1) { throw "fury.exe did not spawn fury-bridge.exe within 20s" }
             Write-Host "SUCCESS: fury.exe launched and spawned fury-bridge.exe cleanly on Windows!"
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2

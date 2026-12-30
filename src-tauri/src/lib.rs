@@ -204,10 +204,12 @@ fn start_bridge(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         || std::env::args().any(|arg| arg == "--demo");
 
     let mut cmd = if let Some(bin) = find_bridge_binary(&app) {
+        eprintln!("[fury] starting standalone bridge: {}", bin.display());
         Command::new(bin)
     } else {
         let python = find_python();
         let bridge_dir = find_bridge_dir(&app);
+        eprintln!("[fury] starting python bridge: {} in {}", python, bridge_dir.display());
         let mut python_cmd = Command::new(&python);
         python_cmd
             .arg("-m")
@@ -231,6 +233,7 @@ fn start_bridge(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
+            eprintln!("[fury] bridge spawn error: {err}");
             let _ = app.emit(
                 "fury://event",
                 json!({"type":"failed","error": format!("Could not start Fury bridge: {err}")}),
@@ -288,17 +291,31 @@ fn bridge_binary_candidates(exe_dir: Option<&Path>, resource_dir: Option<&Path>)
     candidates
 }
 
+fn normalize_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(s) = path.to_str() {
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                if !stripped.starts_with("UNC\\") {
+                    return PathBuf::from(stripped);
+                }
+            }
+        }
+    }
+    path
+}
+
 fn find_bridge_binary(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("FURY_BRIDGE_BIN") {
-        let path = PathBuf::from(custom);
+        let path = normalize_path(PathBuf::from(custom));
         if path.is_file() {
             return Some(path);
         }
     }
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    let resource_dir = app.path().resource_dir().ok();
+        .and_then(|p| p.parent().map(|d| normalize_path(d.to_path_buf())));
+    let resource_dir = app.path().resource_dir().ok().map(normalize_path);
     for candidate in bridge_binary_candidates(exe_dir.as_deref(), resource_dir.as_deref()) {
         if candidate.is_file() {
             return Some(candidate);
@@ -347,8 +364,8 @@ fn find_bridge_dir(app: &AppHandle) -> PathBuf {
     }
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    let resource_dir = app.path().resource_dir().ok();
+        .and_then(|p| p.parent().map(|d| normalize_path(d.to_path_buf())));
+    let resource_dir = app.path().resource_dir().ok().map(normalize_path);
     for candidate in bridge_dir_candidates(exe_dir.as_deref(), resource_dir.as_deref()) {
         if candidate.is_dir() {
             return candidate;
