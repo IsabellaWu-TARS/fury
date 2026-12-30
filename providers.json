@@ -1,0 +1,132 @@
+{
+  "brain": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "kind": "online",
+      "base_url": "https://api.openai.com/v1",
+      "default_model": "gpt-4o",
+      "needs_key": true,
+      "keychain_account": "fury.brain.openai"
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "kind": "online",
+      "base_url": "https://api.anthropic.com",
+      "default_model": "claude-sonnet-4-5",
+      "needs_key": true,
+      "keychain_account": "fury.brain.anthropic"
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "kind": "online",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "default_model": "gemini-2.0-flash",
+      "needs_key": true,
+      "keychain_account": "fury.brain.gemini"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "kind": "online",
+      "base_url": "https://api.deepseek.com/v1",
+      "default_model": "deepseek-chat",
+      "needs_key": true,
+      "keychain_account": "fury.brain.deepseek"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "kind": "online",
+      "base_url": "https://openrouter.ai/api/v1",
+      "default_model": "openai/gpt-4o",
+      "needs_key": true,
+      "keychain_account": "fury.brain.openrouter"
+    },
+    {
+      "id": "openai-compatible",
+      "name": "OpenAI-compatible endpoint",
+      "kind": "online",
+      "base_url": "",
+      "default_model": "",
+      "needs_key": true,
+      "keychain_account": "fury.brain.custom"
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama (local)",
+      "kind": "local",
+      "base_url": "http://localhost:11434",
+      "default_model": "llava",
+      "needs_key": false,
+      "health_url": "http://localhost:11434/api/tags"
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio (local)",
+      "kind": "local",
+      "base_url": "http://localhost:1234/v1",
+      "default_model": "local-model",
+      "needs_key": false,
+      "health_url": "http://localhost:1234/v1/models"
+    }
+  ],
+  "voice": {
+    "stt": [
+      {
+        "id": "local-whisper",
+        "name": "On-device Whisper",
+        "kind": "local",
+        "models": ["tiny", "base", "small", "medium"],
+        "default_model": "base"
+      },
+      {
+        "id": "openai-whisper",
+        "name": "OpenAI Whisper / Realtime",
+        "kind": "online",
+        "needs_key": true,
+        "keychain_account": "fury.voice.openai"
+      },
+      {
+        "id": "gemini-live",
+        "name": "Google Gemini Live",
+        "kind": "online",
+        "needs_key": true,
+        "keychain_account": "fury.voice.gemini"
+      }
+    ],
+    "tts": [
+      {
+        "id": "os",
+        "name": "System voice (macOS say / Windows SAPI)",
+        "kind": "local"
+      },
+      {
+        "id": "piper",
+        "name": "Piper (local)",
+        "kind": "local"
+      },
+      {
+        "id": "kokoro",
+        "name": "Kokoro (local)",
+        "kind": "local"
+      },
+      {
+        "id": "openai-tts",
+        "name": "OpenAI TTS",
+        "kind": "online",
+        "needs_key": true,
+        "keychain_account": "fury.voice.openai"
+      },
+      {
+        "id": "elevenlabs",
+        "name": "ElevenLabs",
+        "kind": "online",
+        "needs_key": true,
+        "keychain_account": "fury.voice.elevenlabs"
+      }
+    ]
+  }
+}

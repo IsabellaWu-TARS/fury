@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Fury listens for your wake word and voice commands so you can control the computer hands-free.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Fury uses accessibility APIs to click, drag, and type for you after you grant permission.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Fury reads the screen so it can see apps and follow your spoken instructions.</string>
+</dict>
+</plist>

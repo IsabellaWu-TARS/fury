@@ -1,0 +1,37 @@
+{"type":"set_config","config":{"wake_word":"Hey Fury","confirm_destructive":false,"brain":{"provider":"ollama","model":"llava","base_url":"http://localhost:11434"},"voice":{"stt":"local-whisper","tts":"os","whisper_model":"base"}}}
+{"type":"status","state":"idle","message":"Say Hey Fury"}
+{"type":"transcript","text":"Hey Fury","final":true,"role":"user"}
+{"type":"status","state":"listening","message":"I'm listening"}
+{"type":"speak","text":"I'm listening."}
+{"type":"start","task":"Open Blender and add a cube"}
+{"type":"transcript","text":"Open Blender and add a cube","final":true,"role":"user"}
+{"type":"status","state":"thinking","message":"Planning the next step"}
+{"type":"step","index":1,"action":"observe","detail":"Read the desktop accessibility tree and screenshot"}
+{"type":"status","state":"acting","message":"Opening Blender"}
+{"type":"step","index":2,"action":"click","detail":"Click the Blender icon"}
+{"type":"step","index":3,"action":"hotkey","detail":"Shift+A to open the Add menu"}
+{"type":"step","index":4,"action":"click","detail":"Add a mesh cube"}
+{"type":"status","state":"speaking","message":"Reporting progress"}
+{"type":"speak","text":"I opened Blender and added a cube. What next?"}
+{"type":"done","summary":"Opened Blender and added a cube"}
+{"type":"toggle_grid","visible":true}
+{"type":"grid","visible":true}
+{"type":"transcript","text":"Show grid","final":true,"role":"user"}
+{"type":"speak","text":"Grid is on. You can say a cell like C4."}
+{"type":"start","task":"Drag from C4 to E6"}
+{"type":"step","index":1,"action":"drag","detail":"Drag from C4 to E6"}
+{"type":"pause"}
+{"type":"status","state":"paused","message":"Paused"}
+{"type":"speak","text":"Paused. Say Resume when you want me to continue."}
+{"type":"resume"}
+{"type":"status","state":"acting","message":"Resuming"}
+{"type":"undo"}
+{"type":"step","index":2,"action":"hotkey","detail":"Undo last action"}
+{"type":"answer","text":"Yes, add another cube"}
+{"type":"toggle_grid","visible":false}
+{"type":"grid","visible":false}
+{"type":"stop"}
+{"type":"status","state":"idle","message":"Stopped"}
+{"type":"failed","error":"Stopped by voice command"}
+{"type":"set_config","config":{"wake_word":"Hey Dragon"}}
+{"type":"status","state":"idle","message":"Wake word updated to Hey Dragon"}
