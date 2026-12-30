@@ -194,6 +194,64 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe release-assets/ -ErrorAction Stop
           Copy-Item src-tauri/target/release/bundle/msi/*.msi release-assets/ -ErrorAction Stop
+      - name: Verify Windows NSIS install, MSI contents, and fury.exe launch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nsis = (Get-ChildItem release-assets/*.exe | Select-Object -First 1).FullName
+          $msi  = (Get-ChildItem release-assets/*.msi | Select-Object -First 1).FullName
+          $installDir = "$env:TEMP\fury-win-install"
+          $msiDir = "$env:TEMP\fury-msi-extract"
+          Remove-Item -Recurse -Force $installDir, $msiDir -ErrorAction SilentlyContinue
+
+          Write-Host "1. Silent-installing NSIS installer: $nsis -> $installDir"
+          $instProc = Start-Process -FilePath $nsis -ArgumentList "/S", "/D=$installDir" -Wait -PassThru
+          if ($instProc.ExitCode -ne 0) { throw "NSIS install exited with $($instProc.ExitCode)" }
+          Get-ChildItem -Recurse $installDir | Select-Object FullName, Length | Format-Table -AutoSize
+
+          $furyExe = Join-Path $installDir "fury.exe"
+          $bridgeExe = Join-Path $installDir "binaries\fury-bridge.exe"
+          if (-not (Test-Path $furyExe)) { throw "Missing installed fury.exe at $furyExe" }
+          if (-not (Test-Path $bridgeExe)) { throw "Missing installed fury-bridge.exe at $bridgeExe" }
+
+          Write-Host "2. Extracting MSI to verify layout: $msi -> $msiDir"
+          $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$msiDir`"" -Wait -PassThru
+          if ($msiProc.ExitCode -ne 0) { throw "msiexec /a exited with $($msiProc.ExitCode)" }
+          $msiFury = Get-ChildItem -Recurse $msiDir -Filter "fury.exe" | Select-Object -First 1
+          $msiBridge = Get-ChildItem -Recurse $msiDir -Filter "fury-bridge.exe" | Select-Object -First 1
+          if (-not $msiFury) { throw "MSI missing fury.exe" }
+          if (-not $msiBridge) { throw "MSI missing fury-bridge.exe" }
+          Write-Host "MSI verified: $($msiFury.FullName) and $($msiBridge.FullName)"
+
+          Write-Host "3. Testing installed fury-bridge.exe with Python stripped from PATH"
+          $origPath = $env:PATH
+          $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python' }) -join ';'
+          $env:PATH = $cleanPath
+          try {
+            $health = & $bridgeExe --health
+            Write-Host "Installed bridge health: $health"
+            if ($health -notmatch "fury-bridge ok") { throw "Unexpected health: $health" }
+            $env:FURY_DEMO = "1"
+            $statusLine = "" | & $bridgeExe --demo | Select-Object -First 1
+            Write-Host "Installed bridge demo status: $statusLine"
+            $parsed = $statusLine | ConvertFrom-Json
+            if ($parsed.type -ne "status" -or $parsed.state -ne "idle") { throw "Bad status JSON: $statusLine" }
+
+            Write-Host "4. Launching installed fury.exe on real Windows and checking bridge child process"
+            $app = Start-Process -FilePath $furyExe -WorkingDirectory $installDir -PassThru
+            Start-Sleep -Seconds 6
+            $appAlive = -not $app.HasExited
+            $bridgeProcs = Get-Process -Name "fury-bridge" -ErrorAction SilentlyContinue
+            Write-Host "fury.exe PID=$($app.Id) alive=$appAlive; fury-bridge count=$($bridgeProcs.Count)"
+            if (-not $appAlive) { throw "fury.exe exited prematurely with code $($app.ExitCode)" }
+            if ($bridgeProcs.Count -lt 1) { throw "fury.exe did not spawn fury-bridge.exe" }
+            Write-Host "SUCCESS: fury.exe launched and spawned fury-bridge.exe cleanly on Windows!"
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Get-Process -Name "fury-bridge" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          } finally {
+            $env:PATH = $origPath
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: fury-windows-x64

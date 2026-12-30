@@ -368,7 +368,7 @@ fn speak_os(text: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        let escaped = text.replace(''', "''");
+        let escaped = text.replace('\'', "''");
         let script = format!(
             "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{escaped}')"
         );
