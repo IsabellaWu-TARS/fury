@@ -39,11 +39,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-15
             target: aarch64-apple-darwin
             arch: arm64
             dmg_arch: aarch64
-          - os: macos-26-intel
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             arch: x64
             dmg_arch: x64
