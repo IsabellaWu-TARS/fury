@@ -29,6 +29,7 @@ jobs:
       - run: python -m pip install -U pip pytest
       - run: python -m pytest
         working-directory: bridge
+      - run: npm run build
       - run: cargo test
         working-directory: src-tauri
 
@@ -38,10 +39,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-26
             target: aarch64-apple-darwin
             arch: arm64
-          - os: macos-13
+          - os: macos-26-intel
             target: x86_64-apple-darwin
             arch: x64
     runs-on: ${{ matrix.os }}
@@ -58,13 +59,23 @@ jobs:
         with:
           python-version: "3.12"
       - run: npm ci
+      - run: npm run build
       - run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg,app
+      - name: Prepare macOS release assets
+        run: |
+          mkdir -p release-assets
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg release-assets/
+          ditto -c -k --sequesterRsrc --keepParent src-tauri/target/${{ matrix.target }}/release/bundle/macos/Fury.app /tmp/Fury.app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: fury-macos-${{ matrix.arch }}
-          path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
+          if-no-files-found: error
+          path: release-assets/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fury-macos-${{ matrix.arch }}-app
+          if-no-files-found: error
+          path: /tmp/Fury.app.zip
 
   windows:
     needs: test
@@ -80,10 +91,46 @@ jobs:
         with:
           python-version: "3.12"
       - run: npm ci
+      - run: npm run build
       - run: npm run tauri build -- --bundles nsis,msi
+      - name: Prepare Windows release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe release-assets/ -ErrorAction Stop
+          Copy-Item src-tauri/target/release/bundle/msi/*.msi release-assets/ -ErrorAction Stop
       - uses: actions/upload-artifact@v4
         with:
           name: fury-windows-x64
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          path: release-assets/*
+
+  publish:
+    needs: [macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "fury-*"
+          path: downloaded-assets
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find downloaded-assets -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) -exec cp -t release-assets {} +
+          files=$(find release-assets -maxdepth 1 -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) | sort)
+          test "$(printf '%s\n' "$files" | grep -c '\.dmg$')" -eq 2
+          test "$(printf '%s\n' "$files" | grep -c '\.exe$')" -ge 1
+          test "$(printf '%s\n' "$files" | grep -c '\.msi$')" -ge 1
+          mapfile -t assets <<< "$files"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Fury $TAG" --generate-notes
+          fi
